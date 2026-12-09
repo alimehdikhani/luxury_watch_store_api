@@ -1,23 +1,29 @@
 # Luxury Watch Store API
 
-A high-performance Django REST Framework API for a luxury watch store, built with a focus on database optimization and clean architecture.
+A high-performance Django REST Framework API.
 
-## 🚀 Key Features
-*   **N+1 Query Optimization:** Utilized `select_related`, `prefetch_related`, and `annotate/aggregate` to minimize database hits and maximize performance.
-*   **Atomic Increment:** Used `F()` expressions for safely incrementing `click_count` without race conditions.
-*   **Modular Settings:** Segregated settings into `base`, `dev`, and `prod` for secure and scalable deployments.
-*   **Advanced Serializers:** Separate GET (nested relationships) and POST (validation) serializers.
-*   **Automated Seeding:** Included a `seed_data.py` script to populate the database with realistic English data and images.
+## Features
+* **N+1 Optimization:** Uses `select_related` and `prefetch_related`.
+* **Atomic Updates:** Uses `F()` expressions for click counts.
+* **Modular Settings:** Separated into base, dev, and prod.
+* **Advanced Serializers:** Separate GET (nested) and POST (validated) serializers.
 
-## 🛠️ Tech Stack
-*   Python 3
-*   Django & Django REST Framework
-*   SQLite (Development) / PostgreSQL (Production ready)
-*   Django Debug Toolbar
+## Quick Setup
 
-## ⚙️ How to Run Locally
+1. Install dependencies:
+   `pip install django djangorestframework django-environ django-debug-toolbar Pillow`
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/alimehdikhani/luxury_watch_store_api.git
-   cd luxury_watch_store_api
+2. Run migrations:
+   `python manage.py migrate`
+
+3. Seed database (generates products and images):
+   `python seed_data.py`
+
+4. Start server:
+   `python manage.py runserver`
+
+## Endpoints
+* `/api/products/` (GET, POST)
+* `/api/products/<slug>/` (GET)
+* `/api/luxury-special/` (GET)
+* `/api/me/wishlist/` (GET)
