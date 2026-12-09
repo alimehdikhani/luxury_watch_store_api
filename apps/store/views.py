@@ -1,93 +1,117 @@
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status, permissions
+from django.db.models import Avg, F, Prefetch
 from django.shortcuts import get_object_or_404
-from django.db.models import F, Avg
+from rest_framework import permissions, status
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from .models import Product
+from apps.users.models import Customer
+
+from .models import Comment, Product, WishList
 from .serializers import (
-    ProductListSerializer, 
-    ProductDetailSerializer, 
-    ProductCreateSerializer
+    LuxurySpecialProductSerializer,
+    ProductCreateSerializer,
+    ProductDetailSerializer,
+    ProductListSerializer,
+    WishlistCustomerSerializer,
+    WishlistProductSerializer,
 )
 
-# 1. API: Ürün Listesi ve Yeni Ürün Ekleme
+
 class ProductListCreateView(APIView):
+    """List all products and allow creating a new product."""
+
     def get(self, request):
-        # OPTİMİZASYON: N+1 problemini çözmek için select_related kullanıyoruz
-        products = Product.objects.select_related('brand', 'category').all()
+        products = Product.objects.select_related("brand", "category").all()
         serializer = ProductListSerializer(products, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        serializer = ProductCreateSerializer(data=request.data)
+        serializer = ProductCreateSerializer(
+            data=request.data, context={"request": request}
+        )
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-# 2. API: Ürün Detayı (Click count artırma ve Tüm İlişkiler)
-class ProductDetailView(APIView):
-    def get(self, request, slug):
-        # OPTİMİZASYON: Tüm ilişkili tabloları (resimler, renkler, yorumlar) tek sorguda çekiyoruz
-        product = get_object_or_404(
-            Product.objects.select_related('brand', 'category')
-            .prefetch_related('images', 'colors', 'comments__customer'), 
-            slug=slug
-        )
-        
-        # OPTİMİZASYON: Click_count'u F() ifadesi ile atomik olarak 1 artırıyoruz.
-        # Bu yöntem, eşzamanlı isteklerde veri kaybını önler ve optimize çalışır.
-        Product.objects.filter(id=product.id).update(click_count=F('click_count') + 1)
-        product.refresh_from_db()
 
-        serializer = ProductDetailSerializer(product)
+class ProductDetailView(APIView):
+    """Return one product with all related data and increment its click count."""
+
+    def get(self, request, slug):
+        product = get_object_or_404(
+            Product.objects.select_related("brand", "category").prefetch_related(
+                "images",
+                "colors",
+                Prefetch(
+                    "comments",
+                    queryset=Comment.objects.select_related("customer__user"),
+                ),
+            ),
+            slug=slug,
+        )
+
+        Product.objects.filter(pk=product.pk).update(
+            click_count=F("click_count") + 1
+        )
+        product.click_count += 1
+
+        serializer = ProductDetailSerializer(
+            product, context={"request": request}
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
-# 3. API: Lüks ve Özel Ürünler + Ortalama Fiyat
+
 class LuxurySpecialView(APIView):
+    """List luxury special products and the average luxury product price."""
+
     def get(self, request):
         products = Product.objects.filter(
-            is_special=True, 
-            is_luxury=True, 
-            is_available=True
-        ).select_related('brand')
-        
-        # OPTİMİZASYON: Lüks ürünlerin ortalama fiyatını veritabanı seviyesinde (Aggregate) hesaplıyoruz
-        avg_price = Product.objects.filter(is_luxury=True).aggregate(Avg('price'))['price__avg']
-        
-        data = [
-            {
-                "title": p.title,
-                "price": p.price,
-                "gender": p.get_gender_display(),
-                "strap_material": p.get_strap_material_display(),
-            } for p in products
-        ]
-        
-        return Response({
-            "average_luxury_price": avg_price if avg_price else 0,
-            "products": data
-        }, status=status.HTTP_200_OK)
+            is_special=True,
+            is_luxury=True,
+            is_available=True,
+        )
+        average_price = Product.objects.filter(is_luxury=True).aggregate(
+            Avg("price")
+        )["price__avg"]
 
-# 4. API: Kullanıcı İstek Listesi (Wishlist)
+        serializer = LuxurySpecialProductSerializer(products, many=True)
+        return Response(
+            {
+                "average_luxury_price": (
+                    average_price if average_price is not None else 0
+                ),
+                "products": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class WishlistView(APIView):
+    """Return the authenticated customer's profile and wishlist products."""
+
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        customer = request.user
-        # İlişkili ürünleri çekerken N+1'e düşmemek için select_related kullanıyoruz
-        wishlist_items = customer.wishlist.select_related('brand', 'category').all()
-        
-        serializer = ProductListSerializer(wishlist_items, many=True)
-        
-        user_info = {
-            "username": customer.username,
-            "email": customer.email,
-            "phone_number": customer.phone_number
-        }
+        customer = get_object_or_404(
+            Customer.objects.select_related("user"), user=request.user
+        )
+        wishlist_items = (
+            WishList.objects.filter(customer=customer)
+            .select_related("product__brand", "product__category")
+            .order_by("-created_at")
+        )
+        products = [item.product for item in wishlist_items]
 
-        return Response({
-            "customer": user_info,
-            "wishlist": serializer.data
-        }, status=status.HTTP_200_OK)
+        product_serializer = WishlistProductSerializer(
+            products, many=True, context={"request": request}
+        )
+        customer_serializer = WishlistCustomerSerializer(customer)
+
+        return Response(
+            {
+                "customer": customer_serializer.data,
+                "wishlist": product_serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )

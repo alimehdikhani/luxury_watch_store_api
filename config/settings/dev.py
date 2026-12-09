@@ -1,6 +1,7 @@
 from .base import *
 from pathlib import Path
 
+# Ensure BASE_DIR is defined
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 DEBUG = True
@@ -13,4 +14,5 @@ DATABASES = {
     }
 }
 
+# Required for Django Debug Toolbar
 INTERNAL_IPS = ['127.0.0.1']

@@ -15,8 +15,8 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
 django.setup()
 
 from django.conf import settings  # noqa: E402
+from django.contrib.auth import get_user_model  # noqa: E402
 from django.core.files.base import ContentFile  # noqa: E402
-from django.utils.text import slugify  # noqa: E402
 
 from apps.store.models import (  # noqa: E402
     Brand,
@@ -25,8 +25,11 @@ from apps.store.models import (  # noqa: E402
     Product,
     ProductColor,
     ProductImage,
+    WishList,
 )
 from apps.users.models import Customer  # noqa: E402
+
+User = get_user_model()
 
 try:
     import requests
@@ -36,10 +39,7 @@ except ImportError as exc:
     ) from exc
 
 
-# The project does not define MEDIA_ROOT in settings, so keep uploaded files
-# under the project's media/ directory instead of the project root.
-if not settings.MEDIA_ROOT:
-    settings.MEDIA_ROOT = os.path.join(str(settings.BASE_DIR), "media")
+# Keep uploaded files under the project's media/ directory.
 os.makedirs(settings.MEDIA_ROOT, exist_ok=True)
 
 
@@ -129,20 +129,22 @@ CASE_MATERIALS = [
     "Two-tone steel and gold",
 ]
 
-COLOR_POOL = [
-    "Black",
-    "Silver",
-    "Blue",
-    "Green",
-    "White",
-    "Brown",
-    "Burgundy",
-    "Rose Gold",
-    "Navy",
-    "Charcoal",
-    "Beige",
-    "Orange",
-]
+COLOR_HEX_CODES = {
+    "Black": "#000000",
+    "Silver": "#C0C0C0",
+    "Blue": "#0000FF",
+    "Green": "#008000",
+    "White": "#FFFFFF",
+    "Brown": "#A52A2A",
+    "Burgundy": "#800020",
+    "Rose Gold": "#B76E79",
+    "Navy": "#000080",
+    "Charcoal": "#36454F",
+    "Beige": "#F5F5DC",
+    "Orange": "#FFA500",
+}
+
+COLOR_POOL = list(COLOR_HEX_CODES.keys())
 
 COMMENT_POOL = [
     "Excellent build quality and a beautiful finish. Highly recommended.",
@@ -468,16 +470,22 @@ def create_brands():
 
 def create_categories():
     categories = {}
-    for name in CATEGORIES:
-        category, _ = Category.objects.get_or_create(name=name)
-        categories[name] = category
+    for title in CATEGORIES:
+        category, _ = Category.objects.get_or_create(title=title)
+        categories[title] = category
     return categories
 
 
 def create_customers():
     customers = []
-    for username, email, first_name, last_name, password in CUSTOMER_SEED:
-        customer, created = Customer.objects.get_or_create(
+    for index, (
+        username,
+        email,
+        first_name,
+        last_name,
+        password,
+    ) in enumerate(CUSTOMER_SEED, start=1):
+        user, created = User.objects.get_or_create(
             username=username,
             defaults={
                 "email": email,
@@ -486,8 +494,16 @@ def create_customers():
             },
         )
         if created:
-            customer.set_password(password)
-            customer.save()
+            user.set_password(password)
+            user.save()
+
+        customer, _ = Customer.objects.get_or_create(
+            user=user,
+            defaults={"phone_number": f"+1555000{index}"},
+        )
+        if not customer.phone_number:
+            customer.phone_number = f"+1555000{index}"
+            customer.save(update_fields=["phone_number"])
         customers.append(customer)
     return customers
 
@@ -569,24 +585,22 @@ def ensure_gallery_images(product, minimum=2):
 
 
 def ensure_colors(product):
-    existing_titles = set(
-        ProductColor.objects.filter(product=product).values_list("title", flat=True)
+    existing_colors = set(
+        ProductColor.objects.filter(product=product).values_list("color", flat=True)
     )
-    if len(existing_titles) >= 2:
+    if len(existing_colors) >= 2:
         return
 
     available_colors = [
-        color for color in COLOR_POOL if color not in existing_titles
+        color for color in COLOR_POOL if color not in existing_colors
     ]
     random.shuffle(available_colors)
 
-    for color in available_colors[: 2 - len(existing_titles)]:
-        # ProductColor.slug is unique, so the product id is needed to keep
-        # the same colour name on different products from colliding.
+    for color in available_colors[: 2 - len(existing_colors)]:
         ProductColor.objects.get_or_create(
             product=product,
-            title=color,
-            defaults={"slug": f"{slugify(color)}-{product.pk}"},
+            color=color,
+            defaults={"hex_code": COLOR_HEX_CODES[color]},
         )
 
 
@@ -610,6 +624,23 @@ def ensure_comments(product, customers):
         )
 
 
+def create_wishlist_items(customers):
+    """Give the first demo customer a small wishlist for API testing."""
+    if not customers:
+        return 0
+
+    created_count = 0
+    products = list(Product.objects.order_by("id")[:3])
+    for product in products[:2]:
+        _, created = WishList.objects.get_or_create(
+            customer=customers[0],
+            product=product,
+        )
+        if created:
+            created_count += 1
+    return created_count
+
+
 def main():
     brands = create_brands()
     categories = create_categories()
@@ -628,10 +659,13 @@ def main():
         ensure_colors(product)
         ensure_comments(product, customers)
 
+    wishlist_count = create_wishlist_items(customers)
+
     print(
         "Successfully seeded database with English data and images!"
     )
     print(f"New products created in this run: {created_count}")
+    print(f"New wishlist items created in this run: {wishlist_count}")
 
 
 if __name__ == "__main__":

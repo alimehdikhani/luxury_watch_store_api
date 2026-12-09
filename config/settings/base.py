@@ -5,7 +5,7 @@ import os
 env = environ.Env()
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-SECRET_KEY = env('SECRET_KEY', default='django-insecure-varsayilan-anahtar')
+SECRET_KEY = env('SECRET_KEY', default='django-insecure-default-key')
 DEBUG = env.bool('DEBUG', default=False)
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[])
 
@@ -56,8 +56,6 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'config.wsgi.application'
-
-AUTH_USER_MODEL = 'users.Customer'
 
 LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'UTC'
